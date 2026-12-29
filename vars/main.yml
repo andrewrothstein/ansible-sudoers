@@ -1,1 +1,3 @@
 ---
+sudoers_validate: /usr/sbin/visudo -cf %s
+sudoers_in_container: '{{ ansible_facts["virtualization_tech_guest"] | default([]) | intersect(["container", "containerd", "docker", "podman"]) | length > 0 }}'

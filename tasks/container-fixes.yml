@@ -1,0 +1,30 @@
+---
+- name: Drop SSSD from nsswitch.conf
+  become: true
+  become_user: root
+  ansible.builtin.replace:
+    path: /etc/nsswitch.conf
+    regexp: '^({{ item }}:\s*)sss\s+(.*)$'
+    replace: '\1\2'
+  loop:
+    - passwd
+    - group
+
+- name: Comment out SSSD in PAM
+  become: true
+  become_user: root
+  ansible.builtin.replace:
+    path: '{{ item }}'
+    regexp: '^([^#\n]*pam_sss\.so.*)$'
+    replace: '#\1'
+  loop:
+    - /etc/pam.d/system-auth
+    - /etc/pam.d/password-auth
+
+# https://github.com/docker/build-push-action/issues/1302
+- name: Make /etc/shadow readable by its group
+  become: true
+  become_user: root
+  ansible.builtin.file:
+    path: /etc/shadow
+    mode: '0640'

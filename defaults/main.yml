@@ -3,9 +3,20 @@ sudoers_cfg_file: /etc/sudoers
 sudoers_dropin_dir: /etc/sudoers.d
 sudoers_pkgs:
   - sudo
+
+# Who may use sudo. Each entry is a name, or a mapping to limit it:
+#   - name: deploy
+#     commands:         # default: any command
+#       - /usr/bin/systemctl restart app
+#     runas: app        # default: ALL
+#     nopasswd: false   # default: sudoers_nopasswd
 sudoers_groups:
   - wheel
   - sudo
+sudoers_users: []
+# whether entries above may use sudo without a password, unless they say otherwise
+sudoers_nopasswd: true
+
 sudoers_keepenvs:
   - http_proxy
   - https_proxy
@@ -13,10 +24,16 @@ sudoers_keepenvs:
   - HTTP_PROXY
   - HTTPS_PROXY
   - NO_PROXY
+
 sudoreplay_enabled: false
+sudoreplay_dir: /var/log/sudo-io
 sudoreplay_envs:
   - 'Defaults log_output'
   - 'Defaults!/usr/bin/sudoreplay !log_output'
   - 'Defaults!/sbin/reboot !log_output'
-sudoreplay_dir: /var/log/sudo-io
-# force $(date +%s)
+
+# sudo fails in EL 9+ containers unless SSSD is taken out of PAM and nsswitch.conf and
+# /etc/shadow is readable by its group. On a server that would break SSSD logins.
+#   auto: only in containers that were not booted with systemd
+#   true or false: always or never, on EL 9+
+sudoers_container_fixes: auto
