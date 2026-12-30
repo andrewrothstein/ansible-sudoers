@@ -13,7 +13,8 @@
         nopasswd: false
     sudoers_users:
       - sudoers-user
-    sudoreplay_enabled: true
+    # sudo-rs, the default from Ubuntu 25.10 on, cannot record sessions
+    sudoreplay_enabled: '{{ ansible_facts["distribution"] != "Ubuntu" or ansible_facts["distribution_version"] is version("25.10", "<") }}'
     sudoreplay_dir: /var/log/sudoers-test
   tasks:
     - name: Installing andrewrothstein.sudoers
@@ -70,6 +71,7 @@
         - {user: sudoers-password-user, cmd: /usr/bin/id, ok: false}
         - {user: sudoers-outsider, cmd: /usr/bin/id, ok: false}
     - name: Look for session recordings
+      when: sudoreplay_enabled | bool
       ansible.builtin.find:
         paths: /var/log/sudoers-test
         recurse: true

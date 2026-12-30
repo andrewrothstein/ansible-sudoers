@@ -45,6 +45,8 @@ By default, members of `wheel` and `sudo` can run anything as anyone without a p
 
 On EL 9 and newer, `sudo` fails in containers unless SSSD is taken out of PAM. The role does that only in containers, because on a server it would break SSSD logins. Set `sudoers_container_fixes` to `true` or `false` to decide yourself.
 
+Session recording (`sudoreplay_enabled`) needs the original sudo. Ubuntu 25.10 and newer default to sudo-rs, which cannot record, so the role stops with an error there.
+
 Dependencies
 ------------
 

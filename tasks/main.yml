@@ -88,6 +88,18 @@
 - name: Configuring sudo dropin
   when: sudoreplay_enabled
   block:
+    - name: Find out which sudo is installed
+      ansible.builtin.command: sudo --version
+      changed_when: false
+      check_mode: false
+      register: sudoers_version
+    - name: Check that sudo can record sessions
+      ansible.builtin.assert:
+        that: '"sudo-rs" not in sudoers_version.stdout'
+        fail_msg: >-
+          sudo-rs, the default from Ubuntu 25.10 on, cannot record sessions.
+          Set sudoreplay_enabled to false or switch to the original sudo.
+        quiet: true
     - name: Ensure sudoreplay directory {{ sudoreplay_dir }} exists
       become: true
       become_user: root
