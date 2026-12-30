@@ -1,4 +1,11 @@
-## Allows people in assorted groups to run all commands
-{% for g in sudoers_groups -%}
-%{{ g }} ALL=(ALL) NOPASSWD:ALL
+# {{ ansible_managed }}
+{% macro rule(entry, prefix) -%}
+{%- set e = {"name": entry} if entry is string else entry -%}
+{{ prefix }}{{ e.name }} ALL=({{ e.runas | default("ALL") }}) {{ "NOPASSWD" if e.nopasswd | default(sudoers_nopasswd) | bool else "PASSWD" }}: {{ e.commands | default(["ALL"]) | join(", ") }}
+{%- endmacro %}
+{% for g in sudoers_groups %}
+{{ rule(g, "%") }}
+{% endfor %}
+{% for u in sudoers_users %}
+{{ rule(u, "") }}
 {% endfor %}

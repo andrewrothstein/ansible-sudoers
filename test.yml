@@ -1,9 +1,79 @@
 ---
 - name: Testing andrewrothstein.sudoers
   hosts: all
-  roles:
-    - role: '{{ playbook_dir }}'
+  become: true
+  vars:
+    sudoers_groups:
+      - wheel
+      - sudo
+      - name: sudoers-limited
+        commands:
+          - /usr/bin/id
+      - name: sudoers-password
+        nopasswd: false
+    sudoers_users:
+      - sudoers-user
+    # sudo-rs, the default from Ubuntu 25.10 on, cannot record sessions
+    sudoreplay_enabled: '{{ ansible_facts["distribution"] != "Ubuntu" or ansible_facts["distribution_version"] is version("25.10", "<") }}'
+    sudoreplay_dir: /var/log/sudoers-test
   tasks:
-    - name: Test `sudo true`
-      ansible.builtin.command: sudo true
+    - name: Installing andrewrothstein.sudoers
+      ansible.builtin.include_role:
+        name: '{{ playbook_dir }}'
+
+    - name: Repeat the include, as older versions of this role did
+      ansible.builtin.lineinfile:
+        path: /etc/sudoers
+        line: '{{ item }}includedir /etc/sudoers.d'
+      loop: ['@', '#']
+    - name: Installing andrewrothstein.sudoers again
+      ansible.builtin.include_role:
+        name: '{{ playbook_dir }}'
+    - name: Count includes
+      ansible.builtin.command: grep -cE '^[#@]includedir' /etc/sudoers
       changed_when: false
+      register: sudoers_test_includes
+      failed_when: sudoers_test_includes.stdout != "1"
+    - name: Check the whole configuration
+      ansible.builtin.command: /usr/sbin/visudo -c
+      changed_when: false
+
+    - name: Create groups
+      ansible.builtin.group:
+        name: '{{ item }}'
+      loop: [wheel, sudoers-limited, sudoers-password]
+    - name: Create users
+      ansible.builtin.user:
+        name: '{{ item.name }}'
+        groups: '{{ item.groups | default([]) }}'
+      loop:
+        - name: sudoers-admin
+          groups: [wheel]
+        - name: sudoers-limited-user
+          groups: [sudoers-limited]
+        - name: sudoers-password-user
+          groups: [sudoers-password]
+        - name: sudoers-user
+        - name: sudoers-outsider
+
+    # root can always use sudo, so switch to each user and use sudo from there
+    - name: Check who can run what
+      ansible.builtin.command: sudo -u {{ item.user }} sudo -n {{ item.cmd }}
+      changed_when: false
+      register: sudoers_test_run
+      failed_when: (sudoers_test_run.rc == 0) != item.ok
+      loop:
+        - {user: sudoers-admin, cmd: /usr/bin/id, ok: true}
+        - {user: sudoers-admin, cmd: /bin/cat /etc/shadow, ok: true}
+        - {user: sudoers-user, cmd: /bin/cat /etc/shadow, ok: true}
+        - {user: sudoers-limited-user, cmd: /usr/bin/id, ok: true}
+        - {user: sudoers-limited-user, cmd: /bin/cat /etc/shadow, ok: false}
+        - {user: sudoers-password-user, cmd: /usr/bin/id, ok: false}
+        - {user: sudoers-outsider, cmd: /usr/bin/id, ok: false}
+    - name: Look for session recordings
+      when: sudoreplay_enabled | bool
+      ansible.builtin.find:
+        paths: /var/log/sudoers-test
+        recurse: true
+      register: sudoers_test_recordings
+      failed_when: sudoers_test_recordings.matched == 0

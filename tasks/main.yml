@@ -4,7 +4,6 @@
   with_first_found:
     - files:
         - '{{ ansible_facts["distribution"] }}-{{ ansible_facts["distribution_release"] }}.yml'
-        - '{{ ansible_facts["distribution"] }}-{{ ansible_facts["distribution_major_version"] }}.yml'
         - '{{ ansible_facts["distribution"] }}.yml'
         - '{{ ansible_facts["os_family"] }}.yml'
       skip: true
@@ -18,44 +17,22 @@
     name: '{{ sudoers_pkgs }}'
     state: present
 
-- name: Fix nsswitch.conf sss issue in containers (RHEL 9+)
+- name: Work around sudo failures in EL 9+ containers
   when:
-    - ansible_facts['os_family'] == 'RedHat'
-    - sudoers_nsswitch_sss_fix | default(false)
-  become: true
-  become_user: root
-  ansible.builtin.replace:
-    path: /etc/nsswitch.conf
-    regexp: '^({{ item }}:\s*)sss\s+(.*)$'
-    replace: '\1\2'
-  loop:
-    - passwd
-    - group
-
-- name: Fix PAM sss module issue in containers (RHEL 9+)
-  when:
-    - ansible_facts['os_family'] == 'RedHat'
-    - sudoers_pam_sss_fix | default(false)
-  become: true
-  become_user: root
-  ansible.builtin.replace:
-    path: '{{ item }}'
-    regexp: '^(.*)pam_sss\.so(.*)$'
-    replace: '#\1pam_sss.so\2'
-  loop:
-    - /etc/pam.d/system-auth
-    - /etc/pam.d/password-auth
-
-# Fix for BuildKit PAM error: https://github.com/docker/build-push-action/issues/1302
-- name: Fix /etc/shadow permissions for BuildKit containers (RHEL 9+)
-  when:
-    - ansible_facts['os_family'] == 'RedHat'
-    - sudoers_shadow_fix | default(false)
-  become: true
-  become_user: root
-  ansible.builtin.file:
-    path: /etc/shadow
-    mode: '0640'
+    - ansible_facts["os_family"] == "RedHat"
+    - ansible_facts["distribution"] != "Fedora"
+    - ansible_facts["distribution_major_version"] is version("9", ">=")
+  block:
+    - name: Check whether systemd booted this machine
+      ansible.builtin.stat:
+        path: /run/systemd/system
+      register: sudoers_systemd_booted
+    - name: Apply container workarounds
+      when: >-
+        ((sudoers_in_container and not sudoers_systemd_booted.stat.exists)
+        if sudoers_container_fixes | string == "auto"
+        else sudoers_container_fixes | bool)
+      ansible.builtin.include_tasks: container-fixes.yml
 
 - name: Ensure sudoers dropin directory {{ sudoers_dropin_dir }} exists
   become: true
@@ -65,28 +42,64 @@
     state: directory
     mode: '750'
 
-- name: Enable passwordless sudo for assorted groups
+- name: Install sudoers rules
   become: true
   become_user: root
   ansible.builtin.template:
     src: '{{ item }}.j2'
     dest: '{{ sudoers_dropin_dir }}/{{ item }}'
     mode: '440'
+    validate: '{{ sudoers_validate }}'
   with_items:
     - nopasswd
     - proxyenv
 
-- name: Ensure sudoers dropin directory is (hash)includedir-ed
+# "#includedir" is the older spelling of "@includedir" and both are active directives,
+# so having one of each reads every file twice
+- name: Remove a repeated include of {{ sudoers_dropin_dir }}
+  become: true
+  become_user: root
+  ansible.builtin.replace:
+    path: '{{ sudoers_cfg_file }}'
+    regexp: '(?ms)^([#@]includedir[ \t]+{{ sudoers_dropin_dir | regex_escape }}/?[ \t]*$.*?)\n[#@]includedir[ \t]+{{ sudoers_dropin_dir | regex_escape }}/?[ \t]*$'
+    replace: '\1'
+    validate: '{{ sudoers_validate }}'
+
+- name: Look for an include of {{ sudoers_dropin_dir }}
+  become: true
+  become_user: root
+  check_mode: true
+  changed_when: false
+  ansible.builtin.lineinfile:
+    path: '{{ sudoers_cfg_file }}'
+    regexp: '^[#@]includedir[ \t]+{{ sudoers_dropin_dir | regex_escape }}/?[ \t]*$'
+    state: absent
+  register: sudoers_include
+
+- name: Include {{ sudoers_dropin_dir }}
+  when: sudoers_include.found == 0
   become: true
   become_user: root
   ansible.builtin.lineinfile:
-    dest: '{{ sudoers_cfg_file }}'
-    regexp: '^[#@]includedir\s+{{ sudoers_dropin_dir }}'
+    path: '{{ sudoers_cfg_file }}'
     line: '#includedir {{ sudoers_dropin_dir }}'
+    validate: '{{ sudoers_validate }}'
 
 - name: Configuring sudo dropin
   when: sudoreplay_enabled
   block:
+    - name: Find out which sudo is installed
+      ansible.builtin.command: sudo --version
+      changed_when: false
+      check_mode: false
+      register: sudoers_version
+    - name: Check that sudo can record sessions
+      ansible.builtin.assert:
+        that: '"sudo-rs" not in sudoers_version.stdout'
+        fail_msg: >-
+          sudo-rs, the default from Ubuntu 25.10 on, cannot record sessions.
+          Set sudoreplay_enabled to false or switch to the original sudo.
+        quiet: true
     - name: Ensure sudoreplay directory {{ sudoreplay_dir }} exists
       become: true
       become_user: root
@@ -101,3 +114,4 @@
         src: sudoreplay.j2
         dest: '{{ sudoers_dropin_dir }}/sudoreplay'
         mode: '440'
+        validate: '{{ sudoers_validate }}'

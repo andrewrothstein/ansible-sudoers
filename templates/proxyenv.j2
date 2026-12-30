@@ -1,3 +1,4 @@
+# {{ ansible_managed }}
 {% for e in sudoers_keepenvs %}
-Defaults  env_keep +="{{e}}"
+Defaults env_keep += "{{ e }}"
 {% endfor %}
